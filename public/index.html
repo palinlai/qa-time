@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>QA時間 — 戳戳樂抽題與雲端同步</title>
+  <meta name="description" content="支援 Excel 複製貼上、手機平板電腦多載具響應式介面與雲端即時同步的簡約文青風抽題工具。">
+  <meta name="theme-color" content="#A85D44">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="主導覽選單">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">QA</div>
+        <div>
+          <div class="brand-title">QA時間</div>
+          <div class="brand-sub">簡約戳戳樂抽題</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="desktopNav">
+        <button class="nav-btn active" data-view="stage" type="button">
+          <span>QA時間</span>
+          <span class="nav-badge" id="navRemainingBadge">0</span>
+        </button>
+        <button class="nav-btn" data-view="bank" type="button">
+          <span>題庫管理</span>
+          <span class="nav-badge" id="navTotalBadge">0</span>
+        </button>
+        <button class="nav-btn" data-view="paste" type="button">
+          <span>Excel 貼上</span>
+        </button>
+        <button class="nav-btn" data-view="history" type="button">
+          <span>抽題紀錄</span>
+          <span class="nav-badge" id="navHistoryBadge">0</span>
+        </button>
+        <button class="nav-btn" data-view="sync" type="button">
+          <span>雲端同步</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div style="font-weight:700;color:var(--ink-primary);">快捷鍵</div>
+        <div class="shortcut-row"><span>抽出下一題</span><kbd>Space</kbd></div>
+        <div class="shortcut-row"><span>顯示/隱藏答案</span><kbd>A</kbd></div>
+        <div class="shortcut-row"><span>大螢幕投影</span><kbd>F</kbd></div>
+        <div class="shortcut-row"><span>離開全螢幕</span><kbd>Esc</kbd></div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-brand">
+            <span class="brand-icon" style="width:30px;height:30px;font-size:13px;border-radius:8px;">QA</span>
+            <span>QA時間</span>
+          </div>
+          <h1 class="view-heading" id="viewHeading">QA時間</h1>
+        </div>
+        <div class="topbar-actions">
+          <button class="sync-pill" id="syncStatusPill" data-status="local" type="button" title="前往雲端同步設定">
+            <span class="sync-dot"></span>
+            <span class="sync-pill-text" id="syncStatusText">本機儲存</span>
+          </button>
+          <button class="icon-btn" id="themeToggleBtn" type="button" aria-label="切換深淺色主題" title="切換日系紙感 / 深夜書店主題">
+            <span id="themeToggleIcon">深色</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="view-container">
+        <!-- VIEW 1: 抽題舞台 (戳戳樂盤面) -->
+        <section class="view-section active" id="view-stage" aria-label="戳戳樂抽題盤">
+          <div class="card stage-controls-card">
+            <div class="controls-row">
+              <div class="deck-picker-wrap">
+                <select class="select" id="stageDeckSelect" aria-label="選擇題庫"></select>
+              </div>
+              <div class="pool-pill" id="stagePoolPill">剩餘 0 / 0 格</div>
+              <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                <input type="checkbox" id="allowRepeatToggle">
+                <span>允許重複戳</span>
+              </label>
+              <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                <input type="checkbox" id="questionOnlyToggle">
+                <span>純抽題（不顯示答案）</span>
+              </label>
+              <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                <input type="checkbox" id="soundToggle" checked>
+                <span>音效</span>
+              </label>
+              <button class="btn btn-sm" id="goPasteQuickBtn" type="button">＋ Excel 匯入</button>
+            </div>
+          </div>
+
+          <div class="stage-arena" id="stageArena">
+            <div class="stage-footer-bar">
+              <div class="stage-cta-group">
+                <button class="btn btn-primary btn-lg" id="drawBtn" type="button">隨機抽取一格</button>
+                <button class="btn" id="resetDeckBtn" type="button">重新洗牌封箱</button>
+                <button class="btn" id="reopenLastBtn" type="button" disabled>滿版查看上一題</button>
+              </div>
+              <span class="muted-text">點選任一編號格子即可開啟並滿版顯示題目</span>
+            </div>
+
+            <div class="poke-board-frame">
+              <div class="poke-board-banner">
+                <div class="poke-banner-left">
+                  <div>
+                    <div class="poke-banner-title">QA時間</div>
+                  </div>
+                </div>
+                <div class="poke-banner-pill" id="pokeBoardProgress">已開啟 0 / 0 格</div>
+              </div>
+              <div class="poke-grid" id="pokeGrid" role="grid" aria-label="戳戳樂抽題格子"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: 題庫管理 -->
+        <section class="view-section" id="view-bank" aria-label="題庫管理">
+          <div class="card">
+            <div class="flex-between" style="margin-bottom:14px;">
+              <div class="controls-row" style="flex:1;">
+                <select class="select" id="bankDeckSelect" style="max-width:280px;" aria-label="選擇要管理的題庫"></select>
+                <button class="btn btn-sm" id="newDeckBtn" type="button">+ 新題庫</button>
+                <button class="btn btn-sm" id="renameDeckBtn" type="button">重新命名</button>
+                <button class="btn btn-sm" id="duplicateDeckBtn" type="button">複製題庫</button>
+                <button class="btn btn-sm btn-danger-outline" id="deleteDeckBtn" type="button">刪除題庫</button>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <input class="input" id="bankSearchInput" type="search" placeholder="搜尋題目或答案..." style="flex:1 1 220px;">
+              <select class="select" id="bankStatusFilter" style="width:auto;min-width:120px;">
+                <option value="ALL">全部狀態</option>
+                <option value="undrawn">尚未抽出</option>
+                <option value="drawn">已抽出</option>
+              </select>
+              <button class="btn btn-primary" id="addQuestionBtn" type="button">＋ 新增題目</button>
+              <button class="btn" id="bankResetDrawnBtn" type="button">全部設為未抽</button>
+              <button class="btn" id="copyBankTsvBtn" type="button">複製到 Excel</button>
+              <button class="btn" id="exportBankCsvBtn" type="button">匯出 CSV</button>
+              <button class="btn btn-danger-outline" id="clearDeckQuestionsBtn" type="button">清空題目</button>
+            </div>
+          </div>
+
+          <div class="question-list" id="bankQuestionList"></div>
+        </section>
+
+        <!-- VIEW 3: Excel 快速複製貼上 -->
+        <section class="view-section" id="view-paste" aria-label="Excel 快速複製貼上">
+          <div class="card">
+            <div class="flex-between" style="margin-bottom:12px;">
+              <div>
+                <h2 style="margin:0;font-size:18px;font-weight:800;">Excel / Google Sheets 直接複製貼上</h2>
+                <p class="muted-text" style="margin:4px 0 0;">
+                  在 Excel 框選多列多欄按 <kbd>Ctrl+C</kbd>，點進下方輸入框按 <kbd>Ctrl+V</kbd> 貼上即可自動分欄預覽（支援儲存格內 <kbd>Alt+Enter</kbd> 換行）。
+                </p>
+              </div>
+              <div class="controls-row">
+                <button class="btn btn-sm" id="pasteClipboardBtn" type="button">從剪貼簿貼上</button>
+                <button class="btn btn-sm" id="loadSamplePasteBtn" type="button">載入範例表格</button>
+                <button class="btn btn-sm" id="clearPasteBtn" type="button">清空</button>
+              </div>
+            </div>
+
+            <div class="paste-dropzone">
+              <textarea
+                class="textarea paste-textarea"
+                id="excelPasteInput"
+                placeholder="在此直接貼上 Excel 或 Google Sheets 複製的表格內容...&#10;&#10;支援格式範例（Tab 分隔或逗號 CSV 或單欄多行）：&#10;題目&#9;答案&#10;台灣最高峰是哪一座山？&#9;玉山&#10;台灣第一條鐵路建於哪一年？&#9;1887 年"
+              ></textarea>
+
+              <div class="controls-row">
+                <label class="badge" style="cursor:pointer;padding:7px 12px;">
+                  <input type="checkbox" id="pasteHasHeaderCheck" checked>
+                  <span>第一列為標題列</span>
+                </label>
+                <label class="badge" style="cursor:pointer;padding:7px 12px;">
+                  <input type="checkbox" id="pasteStripNumCheck">
+                  <span>自動去除題號（如 1. / Q1:）</span>
+                </label>
+                <label class="badge" style="cursor:pointer;padding:7px 12px;">
+                  <input type="checkbox" id="pasteDedupeCheck" checked>
+                  <span>跳過重複題目</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card hidden" id="pastePreviewCard">
+            <div class="flex-between" style="margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;font-size:16px;font-weight:800;">欄位對應與預覽 <span class="badge" id="pasteCountBadge">0 題</span></h3>
+                <p class="muted-text" style="margin:2px 0 0;">若自動辨識有誤，可直接調整每欄下拉選單的欄位角色。</p>
+              </div>
+              <div class="controls-row">
+                <select class="select" id="pasteImportMode" style="width:auto;min-width:160px;">
+                  <option value="append">加入目前題庫</option>
+                  <option value="replace">取代目前題庫</option>
+                  <option value="newDeck">建立新題庫</option>
+                </select>
+                <input class="input hidden" id="pasteNewDeckName" type="text" placeholder="輸入新題庫名稱" style="width:190px;">
+                <button class="btn btn-primary" id="confirmImportBtn" type="button">✓ 確認匯入題庫</button>
+              </div>
+            </div>
+
+            <div class="preview-table-wrap">
+              <table class="preview-table" id="pastePreviewTable"></table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: 抽題紀錄 -->
+        <section class="view-section" id="view-history" aria-label="抽題紀錄">
+          <div class="card">
+            <div class="flex-between">
+              <div>
+                <h2 style="margin:0;font-size:18px;font-weight:800;">抽題歷史紀錄</h2>
+                <p class="muted-text" style="margin:4px 0 0;">可為每筆紀錄補上回答備註，或一鍵複製回 Excel 保存。</p>
+              </div>
+              <div class="controls-row">
+                <button class="btn btn-sm" id="copyHistoryTsvBtn" type="button">複製紀錄到 Excel</button>
+                <button class="btn btn-sm" id="exportHistoryCsvBtn" type="button">匯出 CSV</button>
+                <button class="btn btn-sm btn-danger-outline" id="clearHistoryBtn" type="button">清空紀錄</button>
+              </div>
+            </div>
+          </div>
+          <div class="question-list" id="historyList"></div>
+        </section>
+
+        <!-- VIEW 5: 雲端同步與跨載具連線 -->
+        <section class="view-section" id="view-sync" aria-label="雲端同步與跨載具連線">
+          <div class="card">
+            <div class="tabs-bar" role="tablist">
+              <button class="tab-btn active" data-sync-tab="builtin" type="button">直接連結即時同步（免同步碼）</button>
+              <button class="tab-btn" data-sync-tab="firebase" type="button">Firebase 跨網際網路同步</button>
+              <button class="tab-btn" data-sync-tab="backup" type="button">JSON 備份與還原</button>
+            </div>
+
+            <!-- Tab A: Built-in Sync -->
+            <div id="syncTab-builtin" style="padding-top:16px;">
+              <div class="sync-grid">
+                <div style="display:flex;flex-direction:column;gap:14px;">
+                  <div>
+                    <h2 style="margin:0;font-size:18px;font-weight:700;">免同步碼，開啟連結即刻同步</h2>
+                    <p class="muted-text" style="margin:4px 0 0;">
+                      電腦、平板、手機只要開啟同一份網址或掃描右側 QR Code，題庫內容與抽題進度會自動雙向即時同步。
+                    </p>
+                  </div>
+
+                  <div class="controls-row">
+                    <button class="btn btn-primary hidden" id="enableAutoSyncBtn" type="button">開啟雲端同步</button>
+                    <button class="btn btn-danger-outline hidden" id="disconnectSyncBtn" type="button">切換為僅本機儲存</button>
+                  </div>
+
+                  <div class="hidden" id="activeRoomInfoBox" style="display:flex;flex-direction:column;gap:10px;">
+                    <div class="flex-between">
+                      <span class="badge" id="onlineDevicesBadge">1 台裝置在線</span>
+                      <button class="btn btn-sm" id="copyShareUrlBtn" type="button">複製連線網址</button>
+                    </div>
+                    <input class="input" id="shareUrlInput" type="text" readonly style="font-family:var(--font-mono);font-size:12px;">
+                    <div id="lanUrlsNote" class="muted-text"></div>
+                  </div>
+                </div>
+
+                <div class="qr-box" id="qrContainer">
+                  <div class="muted-text" style="color:#6C635A;text-align:center;">
+                    開啟雲端同步後，這裡會自動產生手機掃碼 QR Code
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab B: Firebase Sync -->
+            <div id="syncTab-firebase" class="hidden" style="padding-top:16px;">
+              <div class="sync-grid">
+                <div style="display:flex;flex-direction:column;gap:12px;">
+                  <div>
+                    <h2 style="margin:0;font-size:18px;font-weight:700;">Firebase Firestore 雲端同步</h2>
+                    <p class="muted-text" style="margin:4px 0 0;">
+                      即使裝置不在同一個區域網路（例如教室電腦 + 個人 4G/5G 手機），只要填入您的 Firebase 設定，分享連結即可跨網際網路自動同步。
+                    </p>
+                  </div>
+                  <div class="form-field">
+                    <label class="form-label" for="fbConfigInput">貼上 Firebase Config（JSON 或 const firebaseConfig = { ... }）</label>
+                    <textarea class="textarea" id="fbConfigInput" style="font-family:var(--font-mono);font-size:12px;" placeholder='{&#10;  "apiKey": "...",&#10;  "authDomain": "...",&#10;  "projectId": "...",&#10;  "appId": "..."&#10;}'></textarea>
+                  </div>
+                  <label class="badge" style="cursor:pointer;padding:7px 12px;width:fit-content;">
+                    <input type="checkbox" id="fbIncludeInShareCheck" checked>
+                    <span>在分享網址與 QR Code 中附帶連線設定（手機掃碼或開啟連結即自動同步）</span>
+                  </label>
+                  <div class="controls-row">
+                    <button class="btn btn-primary" id="connectFirebaseBtn" type="button">連線 Firebase 同步</button>
+                    <button class="btn btn-danger-outline hidden" id="disconnectFirebaseBtn" type="button">中斷連線</button>
+                  </div>
+                </div>
+
+                <div class="card" style="background:var(--bg-subtle);">
+                  <h3 style="margin:0 0 8px;font-size:15px;font-weight:800;">3 步驟啟用免費雲端同步</h3>
+                  <ol style="margin:0;padding-left:18px;font-size:13px;color:var(--ink-secondary);display:flex;flex-direction:column;gap:8px;">
+                    <li>前往 Firebase Console 建立專案並啟用 <strong>Cloud Firestore</strong>。</li>
+                    <li>將專案目錄中的 <code>firestore.rules</code> 發布至您的 Firestore 安全規則（已內建防列舉與結構驗證）。</li>
+                    <li>在專案設定新增「網頁應用程式 (Web)」，複製 <code>firebaseConfig</code> 貼到左側即可跨裝置即時同步。</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab C: Backup -->
+            <div id="syncTab-backup" class="hidden" style="padding-top:16px;">
+              <div style="display:flex;flex-direction:column;gap:14px;">
+                <div>
+                  <h2 style="margin:0;font-size:18px;font-weight:800;">完整 JSON 備份與還原</h2>
+                  <p class="muted-text" style="margin:4px 0 0;">可隨時將所有題庫、已抽狀態與歷史紀錄匯出成檔案保存或轉移至其他裝置。</p>
+                </div>
+                <div class="controls-row">
+                  <button class="btn btn-primary" id="exportBackupBtn" type="button">下載完整備份 (.json)</button>
+                  <label class="btn" style="cursor:pointer;">
+                    <span>選擇備份檔還原</span>
+                    <input type="file" id="importBackupInput" accept=".json,application/json" style="display:none;">
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="bottom-nav" id="mobileNav" aria-label="行動裝置導覽列">
+    <button class="bottom-nav-btn active" data-view="stage" type="button">
+      <span>抽題</span>
+    </button>
+    <button class="bottom-nav-btn" data-view="bank" type="button">
+      <span>題庫</span>
+    </button>
+    <button class="bottom-nav-btn" data-view="paste" type="button">
+      <span>Excel貼上</span>
+    </button>
+    <button class="bottom-nav-btn" data-view="history" type="button">
+      <span>紀錄</span>
+    </button>
+    <button class="bottom-nav-btn" data-view="sync" type="button">
+      <span>同步</span>
+    </button>
+  </nav>
+
+  <!-- Question Editor Modal -->
+  <div class="modal-backdrop" id="questionModal" role="dialog" aria-modal="true" aria-labelledby="questionModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title" id="questionModalTitle">新增題目</h3>
+        <button class="icon-btn" id="closeQuestionModalBtn" type="button" aria-label="關閉">✕</button>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="modalQuestionInput">題目 *</label>
+        <textarea class="textarea" id="modalQuestionInput" placeholder="輸入題目文字（支援多行）"></textarea>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="modalAnswerInput">答案（選填）</label>
+        <textarea class="textarea" id="modalAnswerInput" style="min-height:80px;" placeholder="輸入答案"></textarea>
+      </div>
+      <div class="controls-row" style="justify-content:flex-end;">
+        <button class="btn" id="cancelQuestionModalBtn" type="button">取消</button>
+        <button class="btn btn-primary" id="saveQuestionModalBtn" type="button">儲存題目</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Deck Name Modal -->
+  <div class="modal-backdrop" id="deckModal" role="dialog" aria-modal="true" aria-labelledby="deckModalTitle">
+    <div class="modal-card" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="deckModalTitle">建立新題庫</h3>
+        <button class="icon-btn" id="closeDeckModalBtn" type="button" aria-label="關閉">✕</button>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="modalDeckNameInput">題庫名稱 *</label>
+        <input class="input" id="modalDeckNameInput" type="text" placeholder="例如：2026 尾牙互動問答">
+      </div>
+      <div class="controls-row" style="justify-content:flex-end;">
+        <button class="btn" id="cancelDeckModalBtn" type="button">取消</button>
+        <button class="btn btn-primary" id="saveDeckModalBtn" type="button">確認</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Question Reveal Overlay (滿版題目顯示) -->
+  <div class="fullscreen-question-overlay font-scale-md" id="fullscreenOverlay" role="dialog" aria-modal="true" aria-labelledby="overlayQuestionText">
+    <header class="overlay-topbar">
+      <div class="overlay-meta-group">
+        <span class="badge overlay-slot-badge" id="overlaySlotBadge">No. 01</span>
+        <span class="badge hidden" id="overlayReviewBadge">已開啟回顧</span>
+        <span class="pool-pill" id="overlayPoolText" style="padding:4px 11px;font-size:12px;">剩餘 0 / 0 格</span>
+      </div>
+
+      <div class="overlay-tools-group">
+        <button class="btn btn-sm" id="overlayFontDownBtn" type="button" title="縮小題目字體">A-</button>
+        <button class="btn btn-sm" id="overlayFontUpBtn" type="button" title="放大題目字體">A+</button>
+        <button class="icon-btn" id="overlayThemeBtn" type="button" aria-label="切換深淺色主題" style="min-height:34px;padding:0 10px;">
+          <span id="overlayThemeIcon">深色</span>
+        </button>
+        <button class="btn btn-sm" id="closeOverlayBtn" type="button">✕ 回到盤面 (Esc)</button>
+      </div>
+    </header>
+
+    <main class="overlay-stage-body">
+      <div class="overlay-stage-inner">
+        <div class="overlay-question-card">
+          <div class="overlay-deck-label" id="overlayDeckLabel"></div>
+          <div class="overlay-question-text" id="overlayQuestionText"></div>
+
+          <div class="overlay-answer-box hidden" id="overlayAnswerBox">
+            <div class="stage-answer-label">答案</div>
+            <div class="overlay-answer-text" id="overlayAnswerText"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="overlay-bottom-dock">
+      <div class="overlay-dock-actions">
+        <button class="btn btn-lg btn-success" id="overlayRevealBtn" type="button">顯示答案 (A)</button>
+        <button class="btn btn-lg btn-primary" id="overlayNextBtn" type="button">再抽一格 (Space)</button>
+        <button class="btn" id="returnPoolBtn" type="button">↩ 放回重蓋</button>
+        <button class="btn" id="overlayBackBtn" type="button">回到盤面</button>
+      </div>
+      <input class="input overlay-note-input" id="overlayNoteInput" type="text" placeholder="隨手記錄答題者姓名或備註...">
+    </footer>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: qa-time
+    runtime: node
+    plan: free
+    buildCommand: echo "Zero dependencies - ready"
+    startCommand: node server.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production

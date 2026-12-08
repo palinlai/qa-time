@@ -1,0 +1,14 @@
+{
+  "name": "quickdraw-studio",
+  "version": "1.0.0",
+  "description": "抽題大師 QuickDraw Studio — 支援 Excel 複製貼上、多載具響應式介面與雲端即時同步的抽題網頁應用程式",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

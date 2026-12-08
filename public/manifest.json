@@ -1,0 +1,17 @@
+{
+  "name": "QA時間 — Q版戳戳樂抽題",
+  "short_name": "QA時間",
+  "description": "支援 Excel 複製貼上、多載具響應式介面與雲端即時同步的抽題應用程式",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F5F0",
+  "theme_color": "#E05A3F",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
