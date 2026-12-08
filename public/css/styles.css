@@ -96,22 +96,84 @@ button {
 /* App Shell */
 .app-shell {
   display: grid;
-  grid-template-columns: var(--sidebar-width) 1fr;
+  grid-template-columns: 1fr;
   min-height: 100vh;
 }
 
-/* Sidebar (Desktop) */
+/* Slide-over Sidebar Drawer (預設收合隱藏) */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(45, 41, 38, 0.34);
+  z-index: 50;
+  display: none;
+}
+
+.drawer-backdrop.open {
+  display: block;
+}
+
+/* Desktop Left-Edge Hover Trigger Zone */
+.sidebar-hover-zone {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 16px;
+  z-index: 54;
+  display: flex;
+  align-items: center;
+  padding-left: 3px;
+}
+
+.sidebar-edge-tab {
+  width: 4px;
+  height: 48px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  opacity: 0.35;
+  transition: opacity 0.18s ease, height 0.18s ease, background 0.18s ease;
+}
+
+.sidebar-hover-zone:hover .sidebar-edge-tab {
+  opacity: 0.85;
+  height: 64px;
+  background: var(--accent);
+}
+
+body.overlay-open .sidebar-hover-zone {
+  display: none;
+}
+
+@media (max-width: 960px), (hover: none) {
+  .sidebar-hover-zone {
+    display: none;
+  }
+}
+
 .sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 264px;
+  max-width: 82vw;
+  z-index: 55;
   background: var(--bg-surface);
   border-right: 1px solid var(--border-color);
   padding: 20px 14px;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
   overflow-y: auto;
+  transform: translateX(-100%);
+  transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.sidebar.open,
+.sidebar.hover-open {
+  transform: translateX(0);
+  box-shadow: var(--shadow-lg);
 }
 
 .brand {
@@ -260,8 +322,10 @@ kbd {
   gap: 8px;
   font-family: var(--font-serif);
   font-weight: 700;
-  font-size: 17px;
-  letter-spacing: 0.06em;
+  font-size: 16px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .view-heading {
@@ -769,6 +833,23 @@ kbd {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.poke-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stage-settings-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .poke-banner-title {
@@ -1446,7 +1527,7 @@ body.overlay-open {
   .app-shell {
     grid-template-columns: 1fr;
   }
-  .sidebar {
+  .menu-btn-label {
     display: none;
   }
   .mobile-brand {
@@ -1503,9 +1584,14 @@ body.overlay-open {
 @media (max-width: 520px) {
   .topbar {
     padding: 0 12px;
+    gap: 8px;
+  }
+  .sync-pill {
+    padding: 6px 10px;
+    font-size: 12px;
   }
   .sync-pill-text {
-    max-width: 112px;
+    max-width: 94px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

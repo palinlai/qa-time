@@ -100,6 +100,41 @@ function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+let hoverCloseTimer = null;
+
+function openSidebar() {
+  clearTimeout(hoverCloseTimer);
+  $('sidebar').classList.add('open');
+  $('drawerBackdrop').classList.add('open');
+  $('menuToggleBtn').setAttribute('aria-expanded', 'true');
+}
+
+function openSidebarHover() {
+  clearTimeout(hoverCloseTimer);
+  if (document.body.classList.contains('overlay-open')) return;
+  $('sidebar').classList.add('hover-open');
+  $('menuToggleBtn').setAttribute('aria-expanded', 'true');
+}
+
+function scheduleSidebarHoverClose() {
+  clearTimeout(hoverCloseTimer);
+  hoverCloseTimer = setTimeout(() => {
+    const sidebar = $('sidebar');
+    sidebar.classList.remove('hover-open');
+    if (!sidebar.classList.contains('open')) {
+      $('menuToggleBtn').setAttribute('aria-expanded', 'false');
+    }
+  }, 220);
+}
+
+function closeSidebar() {
+  clearTimeout(hoverCloseTimer);
+  $('sidebar').classList.remove('open');
+  $('sidebar').classList.remove('hover-open');
+  $('drawerBackdrop').classList.remove('open');
+  $('menuToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
 function switchView(viewName) {
   if (!VIEW_TITLES[viewName]) return;
   ui.activeView = viewName;
@@ -112,6 +147,7 @@ function switchView(viewName) {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
 
+  closeSidebar();
   if (viewName !== 'stage' && store.state.overlayOpen) {
     store.closeOverlay();
   }
@@ -759,7 +795,30 @@ function handleDraw() {
 }
 
 function bindEvents() {
-  // Navigation
+  // Sidebar Drawer & Navigation
+  $('menuToggleBtn').addEventListener('click', () => {
+    if ($('sidebar').classList.contains('open')) {
+      closeSidebar();
+    } else {
+      openSidebar();
+    }
+  });
+  $('closeSidebarBtn').addEventListener('click', closeSidebar);
+  $('drawerBackdrop').addEventListener('click', closeSidebar);
+
+  // Desktop left-edge hover auto-expand / auto-retract
+  $('sidebarHoverZone').addEventListener('mouseenter', openSidebarHover);
+  $('sidebarHoverZone').addEventListener('mouseleave', scheduleSidebarHoverClose);
+  $('sidebar').addEventListener('mouseenter', openSidebarHover);
+  $('sidebar').addEventListener('mouseleave', scheduleSidebarHoverClose);
+
+  $('stageSettingsToggleBtn').addEventListener('click', () => {
+    const panel = $('stageSettingsPanel');
+    const willOpen = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !willOpen);
+    $('stageSettingsToggleBtn').setAttribute('aria-expanded', String(willOpen));
+  });
+
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
@@ -799,7 +858,10 @@ function bindEvents() {
   });
 
   // Fullscreen Question Overlay controls
-  const closeOverlay = () => store.closeOverlay();
+  const closeOverlay = () => {
+    closeSidebar();
+    store.closeOverlay();
+  };
   $('closeOverlayBtn').addEventListener('click', closeOverlay);
   $('overlayBackBtn').addEventListener('click', closeOverlay);
 
@@ -1083,6 +1145,7 @@ function bindEvents() {
     }
 
     if (e.key === 'Escape') {
+      closeSidebar();
       closeQuestionModal();
       closeDeckModal();
       store.closeOverlay();

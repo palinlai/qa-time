@@ -12,14 +12,21 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Desktop Sidebar -->
-    <aside class="sidebar" aria-label="主導覽選單">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+
+    <div class="sidebar-hover-zone" id="sidebarHoverZone" aria-hidden="true">
+      <span class="sidebar-edge-tab"></span>
+    </div>
+
+    <!-- Slide-over Navigation Sidebar (預設隱藏) -->
+    <aside class="sidebar" id="sidebar" aria-label="主導覽選單">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">QA</div>
-        <div>
+        <div style="min-width:0;flex:1;">
           <div class="brand-title">QA時間</div>
           <div class="brand-sub">簡約戳戳樂抽題</div>
         </div>
+        <button class="icon-btn" id="closeSidebarBtn" type="button" aria-label="關閉選單" style="min-width:34px;min-height:34px;padding:0;">✕</button>
       </div>
 
       <nav class="nav-list" id="desktopNav">
@@ -56,6 +63,10 @@
     <div class="main-column">
       <header class="topbar">
         <div class="topbar-left">
+          <button class="icon-btn" id="menuToggleBtn" type="button" aria-label="開啟功能選單" aria-expanded="false" aria-controls="sidebar">
+            <span aria-hidden="true">☰</span>
+            <span class="menu-btn-label">選單</span>
+          </button>
           <div class="mobile-brand">
             <span class="brand-icon" style="width:30px;height:30px;font-size:13px;border-radius:8px;">QA</span>
             <span>QA時間</span>
@@ -74,49 +85,47 @@
       </header>
 
       <main class="view-container">
-        <!-- VIEW 1: 抽題舞台 (戳戳樂盤面) -->
+        <!-- VIEW 1: 抽題舞台 (僅保留戳戳樂盤面) -->
         <section class="view-section active" id="view-stage" aria-label="戳戳樂抽題盤">
-          <div class="card stage-controls-card">
-            <div class="controls-row">
-              <div class="deck-picker-wrap">
-                <select class="select" id="stageDeckSelect" aria-label="選擇題庫"></select>
-              </div>
-              <div class="pool-pill" id="stagePoolPill">剩餘 0 / 0 格</div>
-              <label class="badge" style="cursor:pointer;padding:6px 12px;">
-                <input type="checkbox" id="allowRepeatToggle">
-                <span>允許重複戳</span>
-              </label>
-              <label class="badge" style="cursor:pointer;padding:6px 12px;">
-                <input type="checkbox" id="questionOnlyToggle">
-                <span>純抽題（不顯示答案）</span>
-              </label>
-              <label class="badge" style="cursor:pointer;padding:6px 12px;">
-                <input type="checkbox" id="soundToggle" checked>
-                <span>音效</span>
-              </label>
-              <button class="btn btn-sm" id="goPasteQuickBtn" type="button">＋ Excel 匯入</button>
-            </div>
-          </div>
-
           <div class="stage-arena" id="stageArena">
-            <div class="stage-footer-bar">
-              <div class="stage-cta-group">
-                <button class="btn btn-primary btn-lg" id="drawBtn" type="button">隨機抽取一格</button>
-                <button class="btn" id="resetDeckBtn" type="button">重新洗牌封箱</button>
-                <button class="btn" id="reopenLastBtn" type="button" disabled>滿版查看上一題</button>
-              </div>
-              <span class="muted-text">點選任一編號格子即可開啟並滿版顯示題目</span>
-            </div>
-
             <div class="poke-board-frame">
               <div class="poke-board-banner">
                 <div class="poke-banner-left">
-                  <div>
-                    <div class="poke-banner-title">QA時間</div>
-                  </div>
+                  <div class="poke-banner-title">QA時間</div>
                 </div>
-                <div class="poke-banner-pill" id="pokeBoardProgress">已開啟 0 / 0 格</div>
+                <div class="poke-banner-actions">
+                  <div class="poke-banner-pill" id="pokeBoardProgress">已開啟 0 / 0 格</div>
+                  <button class="btn btn-primary btn-sm" id="drawBtn" type="button">隨機抽一格</button>
+                  <button class="btn btn-sm" id="stageSettingsToggleBtn" type="button" aria-expanded="false" aria-controls="stageSettingsPanel">設定</button>
+                </div>
               </div>
+
+              <div class="stage-settings-panel hidden" id="stageSettingsPanel">
+                <div class="controls-row">
+                  <div class="deck-picker-wrap">
+                    <select class="select" id="stageDeckSelect" aria-label="選擇題庫"></select>
+                  </div>
+                  <div class="pool-pill" id="stagePoolPill">剩餘 0 / 0 格</div>
+                  <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                    <input type="checkbox" id="allowRepeatToggle">
+                    <span>允許重複戳</span>
+                  </label>
+                  <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                    <input type="checkbox" id="questionOnlyToggle">
+                    <span>純抽題（不顯示答案）</span>
+                  </label>
+                  <label class="badge" style="cursor:pointer;padding:6px 12px;">
+                    <input type="checkbox" id="soundToggle" checked>
+                    <span>音效</span>
+                  </label>
+                </div>
+                <div class="controls-row">
+                  <button class="btn btn-sm" id="resetDeckBtn" type="button">重新洗牌封箱</button>
+                  <button class="btn btn-sm" id="reopenLastBtn" type="button" disabled>滿版查看上一題</button>
+                  <button class="btn btn-sm" id="goPasteQuickBtn" type="button">＋ Excel 匯入</button>
+                </div>
+              </div>
+
               <div class="poke-grid" id="pokeGrid" role="grid" aria-label="戳戳樂抽題格子"></div>
             </div>
           </div>
