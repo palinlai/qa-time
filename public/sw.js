@@ -1,9 +1,10 @@
-const CACHE_NAME = 'quickdraw-studio-v13';
+const CACHE_NAME = 'quickdraw-studio-v14';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/css/styles.css',
   '/js/app.js',
+  '/js/question-format.js',
   '/js/store.js',
   '/js/excel-parser.js',
   '/js/qrcode.js',

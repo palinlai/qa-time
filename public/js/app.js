@@ -8,6 +8,7 @@ import {
   rowsToQuestions,
 } from './excel-parser.js';
 import { renderQrSvg } from './qrcode.js';
+import { formatQuestionForDisplay } from './question-format.js';
 import { soundEngine } from './sound.js';
 import { AppStore } from './store.js';
 import { SyncManager } from './sync-manager.js';
@@ -237,6 +238,7 @@ function renderStageView() {
       );
 
       if (isPoked) {
+        const formatted = formatQuestionForDisplay(q.question);
         const head = document.createElement('div');
         head.className = 'poke-cell-poked-head';
         const num = document.createElement('span');
@@ -248,9 +250,17 @@ function renderStageView() {
         head.append(num, tag);
 
         const preview = document.createElement('div');
-        preview.className = 'poke-cell-preview';
-        preview.textContent = q.question;
-        btn.append(head, preview);
+        preview.className = `poke-cell-preview${formatted.attribution ? ' has-author' : ''}`;
+        preview.textContent = formatted.body;
+
+        if (formatted.attribution) {
+          const author = document.createElement('div');
+          author.className = 'poke-cell-author';
+          author.textContent = formatted.attribution;
+          btn.append(head, preview, author);
+        } else {
+          btn.append(head, preview);
+        }
       } else {
         const eyebrow = document.createElement('div');
         eyebrow.className = 'poke-cell-eyebrow';
@@ -295,7 +305,11 @@ function renderOverlay(poolText, stats) {
   const deckLabelEl = $('overlayDeckLabel');
   deckLabelEl.textContent = item.deckName || store.getActiveDeck().name;
   deckLabelEl.classList.toggle('hidden', store.state.decks.length <= 1);
-  $('overlayQuestionText').textContent = item.question;
+  const formatted = formatQuestionForDisplay(item.question);
+  $('overlayQuestionText').textContent = formatted.body;
+  const overlayAuthorEl = $('overlayQuestionAuthor');
+  overlayAuthorEl.classList.toggle('hidden', !formatted.attribution);
+  overlayAuthorEl.textContent = formatted.attribution ? `— ${formatted.attribution}` : '';
 
   const ansBox = $('overlayAnswerBox');
   const ansText = $('overlayAnswerText');
@@ -365,9 +379,10 @@ function renderBankView() {
     const top = document.createElement('div');
     top.className = 'question-item-top';
 
+    const formatted = formatQuestionForDisplay(q.question);
     const title = document.createElement('div');
     title.className = 'question-item-title';
-    title.textContent = q.question;
+    title.textContent = formatted.body;
 
     const badges = document.createElement('div');
     badges.className = 'controls-row';
@@ -380,6 +395,13 @@ function renderBankView() {
     badges.append(statusBadge);
     top.append(title, badges);
     item.appendChild(top);
+
+    if (formatted.attribution) {
+      const authorEl = document.createElement('div');
+      authorEl.className = 'question-item-author';
+      authorEl.textContent = formatted.attribution;
+      item.appendChild(authorEl);
+    }
 
     if (q.answer) {
       const ans = document.createElement('div');
@@ -535,9 +557,10 @@ function renderHistoryView() {
     const top = document.createElement('div');
     top.className = 'question-item-top';
 
+    const formatted = formatQuestionForDisplay(h.question);
     const title = document.createElement('div');
     title.className = 'question-item-title';
-    title.textContent = h.question;
+    title.textContent = formatted.body;
 
     const badges = document.createElement('div');
     badges.className = 'controls-row';
@@ -547,6 +570,13 @@ function renderHistoryView() {
     badges.append(deckBadge);
     top.append(title, badges);
     item.appendChild(top);
+
+    if (formatted.attribution) {
+      const authorEl = document.createElement('div');
+      authorEl.className = 'question-item-author';
+      authorEl.textContent = formatted.attribution;
+      item.appendChild(authorEl);
+    }
 
     if (h.answer) {
       const ans = document.createElement('div');
