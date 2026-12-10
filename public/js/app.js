@@ -218,10 +218,19 @@ function renderStageView() {
   if (slots.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'poke-empty-card';
-    empty.innerHTML = '<div class="poke-empty-mark">— QA —</div><div style="font-family:var(--font-serif);font-size:18px;font-weight:700;color:var(--ink-primary);">題庫尚未放入題目</div><p class="muted-text" style="margin:0;max-width:420px;">直接從 Excel 複製題目與答案貼上，或手動新增題目，即可生成素雅的編號抽題格。</p><div class="controls-row" style="justify-content:center;margin-top:6px;"><button class="btn btn-primary" id="emptyGoPasteBtn" type="button">貼上 Excel 題目</button><button class="btn" id="emptyAddQBtn" type="button">新增第一題</button></div>';
+    const snapshot = store.getRecoverySnapshot();
+    const restoreBtnHtml = snapshot && snapshot.questionCount > 0
+      ? `<button class="btn btn-success" id="emptyRestoreSnapBtn" type="button">復原上次題庫 (${snapshot.questionCount} 題)</button>`
+      : '';
+    empty.innerHTML = `<div class="poke-empty-mark">— QA —</div><div style="font-family:var(--font-serif);font-size:18px;font-weight:700;color:var(--ink-primary);">題庫尚未放入題目</div><p class="muted-text" style="margin:0;max-width:420px;">直接從 Excel 複製題目與答案貼上，或手動新增題目，即可生成素雅的編號抽題格。</p><div class="controls-row" style="justify-content:center;margin-top:6px;"><button class="btn btn-primary" id="emptyGoPasteBtn" type="button">貼上 Excel 題目</button><button class="btn" id="emptyAddQBtn" type="button">新增第一題</button>${restoreBtnHtml}</div>`;
     grid.appendChild(empty);
     empty.querySelector('#emptyGoPasteBtn')?.addEventListener('click', () => switchView('paste'));
     empty.querySelector('#emptyAddQBtn')?.addEventListener('click', () => openQuestionModal(null));
+    empty.querySelector('#emptyRestoreSnapBtn')?.addEventListener('click', () => {
+      if (store.restoreRecoverySnapshot()) {
+        showToast('已復原最近一份題庫備份', 'success');
+      }
+    });
   } else {
     for (const slot of slots) {
       const q = slot.question;

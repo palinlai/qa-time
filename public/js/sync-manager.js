@@ -7,14 +7,24 @@
  */
 
 import { FirebaseSyncAdapter, parseFirebaseConfig } from './firebase-adapter.js';
-import { createId } from './store.js';
+import { countTotalQuestions, createId } from './store.js';
 
 const SYNC_META_KEY = 'quickdraw_sync_meta_v1';
 export const DEFAULT_ROOM_CODE = 'MAIN';
+const CONNECT_RETRY_DELAYS_MS = [3000, 5000, 8000, 12000, 15000];
+const KEEP_ALIVE_INTERVAL_MS = 4 * 60 * 1000;
 
-function countTotalQuestions(state) {
-  if (!state || !Array.isArray(state.decks)) return 0;
-  return state.decks.reduce((sum, d) => sum + (Array.isArray(d.questions) ? d.questions.length : 0), 0);
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export class SyncManager {
@@ -33,6 +43,9 @@ export class SyncManager {
     this.eventSource = null;
     this.pushTimer = null;
     this.reconnectTimer = null;
+    this.connectRetryTimer = null;
+    this.connectRetryAttempt = 0;
+    this.keepAliveTimer = null;
     this.reconnectAttempt = 0;
     this.pendingPush = false;
     this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
@@ -42,7 +55,9 @@ export class SyncManager {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.isOnline = true;
-        if (this.mode !== 'local' && this.pendingPush) {
+        if (this.mode === 'server' && this.status !== 'connected') {
+          this.connectAutoServerSync(this.roomCode || DEFAULT_ROOM_CODE).catch(() => {});
+        } else if (this.mode !== 'local' && this.pendingPush) {
           this.flushPush();
         }
         this.emitStatus();
@@ -50,6 +65,17 @@ export class SyncManager {
       window.addEventListener('offline', () => {
         this.isOnline = false;
         this.emitStatus({ status: 'offline', message: '目前離線，變更已暫存本機' });
+      });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          if (this.mode === 'server' && this.status !== 'connected') {
+            this.connectAutoServerSync(this.roomCode || DEFAULT_ROOM_CODE).catch(() => {});
+          } else if (this.mode !== 'local' && this.pendingPush) {
+            this.flushPush();
+          }
+        }
       });
     }
   }
@@ -109,7 +135,8 @@ export class SyncManager {
   }
 
   async initFromUrlOrSaved() {
-    await this.fetchServerInfo();
+    // 非阻塞取得區網資訊，避免冷啟動時卡住同步初始化
+    this.fetchServerInfo().catch(() => {});
 
     // 檢查網址參數（可選 ?room= 與 #fb=BASE64_CONFIG），若無則直接連結共用工作區
     let urlRoom = '';
@@ -149,13 +176,27 @@ export class SyncManager {
       return;
     }
 
+    const targetRoom = urlRoom || DEFAULT_ROOM_CODE;
     try {
-      await this.connectAutoServerSync(urlRoom || DEFAULT_ROOM_CODE);
-    } catch {
-      // 純靜態託管環境沒有 /api/rooms 時自動降級為本機離線儲存
-      this.mode = 'local';
-      this.status = 'local';
-      this.emitStatus({ message: '僅本機儲存' });
+      await this.connectAutoServerSync(targetRoom);
+    } catch (err) {
+      if (err?.isStaticHost) {
+        // 純靜態託管環境（如 Firebase Hosting）沒有 /api/rooms，降級為本機離線儲存
+        this.mode = 'local';
+        this.status = 'local';
+        this.emitStatus({ message: '僅本機儲存' });
+      } else {
+        // Render 休眠喚醒中或暫時連線異常：先使用本機題庫，並在背景自動重試連線
+        this.mode = 'server';
+        this.roomCode = targetRoom;
+        this.status = 'reconnecting';
+        this.saveMeta();
+        this.emitStatus({
+          status: 'reconnecting',
+          message: '雲端喚醒中…（本機題目可直接使用）',
+        });
+        this.scheduleConnectRetry(targetRoom);
+      }
     }
   }
 
@@ -194,17 +235,19 @@ export class SyncManager {
 
     try {
       if (this.mode === 'server') {
-        const res = await fetch(`/api/rooms/${encodeURIComponent(this.roomCode)}`, {
+        const res = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(this.roomCode)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             clientId: this.clientId,
+            allowEmptyOverwrite: Boolean(this.store.lastMutationAllowEmpty),
             state,
           }),
         });
         if (!res.ok) {
           throw new Error(`同步失敗 (${res.status})`);
         }
+        this.store.lastMutationAllowEmpty = false;
         const data = await res.json();
         if (data.state && typeof data.state.revision === 'number') {
           this.store.state.revision = data.state.revision;
@@ -217,9 +260,15 @@ export class SyncManager {
         this.status = 'connected';
         this.emitStatus({ message: `Firebase 即時同步中 (${this.roomCode})` });
       }
-    } catch (err) {
+    } catch {
       this.pendingPush = true;
-      this.emitStatus({ status: 'error', message: err?.message || '同步暫時失敗' });
+      this.emitStatus({ status: 'reconnecting', message: '雲端喚醒中…變更已暫存本機' });
+      clearTimeout(this.pushTimer);
+      this.pushTimer = setTimeout(() => {
+        if (this.mode !== 'local' && this.pendingPush) {
+          this.flushPush();
+        }
+      }, 4000);
     }
   }
 
@@ -234,9 +283,9 @@ export class SyncManager {
     this.emitStatus({ message: '正在連線雲端同步...' });
 
     let data = null;
-    const getRes = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+    const getRes = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(code)}`);
     if (getRes.status === 404) {
-      const createRes = await fetch('/api/rooms', {
+      const createRes = await fetchWithTimeout('/api/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -245,18 +294,34 @@ export class SyncManager {
           state: this.store.state,
         }),
       });
+      const contentType = createRes.headers.get('content-type') || '';
+      if (
+        createRes.status === 404 ||
+        createRes.status === 405 ||
+        (createRes.ok && !contentType.includes('application/json'))
+      ) {
+        const err = new Error('靜態託管環境無同步後端');
+        err.isStaticHost = true;
+        throw err;
+      }
       if (!createRes.ok) {
-        throw new Error('無法建立雲端同步空間');
+        throw new Error(`無法建立雲端同步空間 (${createRes.status})`);
       }
       data = await createRes.json();
     } else if (getRes.ok) {
+      const contentType = getRes.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const err = new Error('靜態託管環境無同步後端');
+        err.isStaticHost = true;
+        throw err;
+      }
       data = await getRes.json();
       const localCount = countTotalQuestions(this.store.state);
       const remoteCount = countTotalQuestions(data.state);
       if (data.state && (remoteCount > 0 || localCount === 0)) {
         this.store.applyRemoteState(data.state, { force: true });
       } else if (localCount > 0 && remoteCount === 0) {
-        const putRes = await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
+        const putRes = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(code)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -273,9 +338,11 @@ export class SyncManager {
         }
       }
     } else {
-      throw new Error('無法連線至同步伺服器');
+      throw new Error(`無法連線至同步伺服器 (${getRes.status})`);
     }
 
+    this.connectRetryAttempt = 0;
+    clearTimeout(this.connectRetryTimer);
     this.mode = 'server';
     this.roomCode = code;
     this.syncDisabled = false;
@@ -283,7 +350,32 @@ export class SyncManager {
     this.saveMeta();
     this.updateBrowserUrl(code === DEFAULT_ROOM_CODE ? '' : code);
     this.openServerStream(code);
+    this.startKeepAlive();
     return data;
+  }
+
+  scheduleConnectRetry(roomCode) {
+    clearTimeout(this.connectRetryTimer);
+    const idx = Math.min(this.connectRetryAttempt, CONNECT_RETRY_DELAYS_MS.length - 1);
+    const delay = CONNECT_RETRY_DELAYS_MS[idx];
+    this.connectRetryAttempt++;
+    this.connectRetryTimer = setTimeout(() => {
+      if (this.mode === 'server' && this.status !== 'connected') {
+        this.connectAutoServerSync(roomCode).catch(() => {});
+      }
+    }, delay);
+    this.connectRetryTimer.unref?.();
+  }
+
+  startKeepAlive() {
+    clearInterval(this.keepAliveTimer);
+    if (typeof fetch !== 'function') return;
+    this.keepAliveTimer = setInterval(() => {
+      if (this.mode !== 'server') return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetch('/api/health').catch(() => {});
+    }, KEEP_ALIVE_INTERVAL_MS);
+    this.keepAliveTimer.unref?.();
   }
 
   openServerStream(code) {
@@ -300,7 +392,13 @@ export class SyncManager {
       try {
         const data = JSON.parse(ev.data);
         this.onlineCount = data.onlineCount || 1;
-        if (data.state && !this.pendingPush) {
+        const localCount = countTotalQuestions(this.store.state);
+        const remoteCount = countTotalQuestions(data.state);
+        if ((!data.state || remoteCount === 0) && localCount > 0) {
+          // 伺服器冷重啟後自動從本機補回題庫
+          this.pendingPush = true;
+          this.flushPush();
+        } else if (data.state && !this.pendingPush) {
           this.store.applyRemoteState(data.state);
         }
       } catch {
@@ -328,7 +426,15 @@ export class SyncManager {
           this.onlineCount = data.onlineCount;
         }
         if (data.state && data.state.clientId !== this.clientId) {
-          this.store.applyRemoteState(data.state);
+          const localCount = countTotalQuestions(this.store.state);
+          const remoteCount = countTotalQuestions(data.state);
+          if (localCount > 0 && remoteCount === 0 && !data.state.explicitClear) {
+            // 遠端傳來非預期空白狀態，保留本機題庫並協助還原雲端
+            this.pendingPush = true;
+            this.flushPush();
+          } else {
+            this.store.applyRemoteState(data.state);
+          }
         }
         this.emitStatus({ message: `雲端即時同步中 · ${this.onlineCount} 台在線` });
       } catch {
@@ -389,6 +495,9 @@ export class SyncManager {
   disconnect({ keepMode = false } = {}) {
     clearTimeout(this.pushTimer);
     clearTimeout(this.reconnectTimer);
+    clearTimeout(this.connectRetryTimer);
+    clearInterval(this.keepAliveTimer);
+    this.keepAliveTimer = null;
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;

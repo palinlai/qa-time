@@ -4,6 +4,17 @@
  */
 
 export const STORAGE_KEY = 'quickdraw_state_v1';
+export const SNAPSHOT_KEY = 'quickdraw_last_nonempty_v1';
+
+const LOCAL_ONLY_SETTINGS = new Set(['theme', 'soundEnabled']);
+
+export function countTotalQuestions(state) {
+  if (!state || !Array.isArray(state.decks)) return 0;
+  return state.decks.reduce(
+    (sum, d) => sum + (Array.isArray(d?.questions) ? d.questions.length : 0),
+    0
+  );
+}
 
 export function createId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -160,6 +171,7 @@ export class AppStore {
       : (typeof localStorage !== 'undefined' ? localStorage : null);
     this.listeners = new Set();
     this.onMutation = typeof options.onMutation === 'function' ? options.onMutation : null;
+    this.lastMutationAllowEmpty = false;
     this.state = this.loadFromStorage();
   }
 
@@ -211,9 +223,51 @@ export class AppStore {
     if (!this.storage) return;
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      const questionCount = countTotalQuestions(this.state);
+      if (questionCount > 0) {
+        this.storage.setItem(
+          SNAPSHOT_KEY,
+          JSON.stringify({
+            savedAt: new Date().toISOString(),
+            questionCount,
+            state: this.state,
+          })
+        );
+      }
     } catch {
       // Ignore storage quota errors
     }
+  }
+
+  getRecoverySnapshot() {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const state = parsed && parsed.state ? parsed.state : null;
+      const questionCount = countTotalQuestions(state);
+      if (questionCount <= 0) return null;
+      return {
+        savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+        questionCount,
+        state,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  restoreRecoverySnapshot() {
+    const snap = this.getRecoverySnapshot();
+    if (!snap) return false;
+    const normalized = normalizeState(snap.state);
+    normalized.revision = Math.max(normalized.revision || 1, (this.state.revision || 0) + 1);
+    normalized.updatedAt = new Date().toISOString();
+    this.lastMutationAllowEmpty = false;
+    this.state = normalized;
+    this.emit({ local: true });
+    return true;
   }
 
   subscribe(fn) {
@@ -222,6 +276,9 @@ export class AppStore {
   }
 
   emit(meta = { local: true }) {
+    if (meta.local) {
+      this.lastMutationAllowEmpty = Boolean(meta.allowEmpty && countTotalQuestions(this.state) === 0);
+    }
     this.saveToStorage();
     for (const fn of this.listeners) {
       fn(this.state, meta);
@@ -250,7 +307,13 @@ export class AppStore {
 
   updateSettings(patch) {
     this.state.settings = { ...this.state.settings, ...patch };
-    // Theme / local preferences also save immediately; sync settings too
+    const keys = Object.keys(patch || {});
+    const isLocalOnly = keys.length > 0 && keys.every((k) => LOCAL_ONLY_SETTINGS.has(k));
+    if (isLocalOnly) {
+      // 深淺色與音效屬本機操作偏好，不遞增遠端 revision 也避免空狀態誤推覆蓋雲端
+      this.emit({ local: false });
+      return;
+    }
     this.touch();
     this.emit();
   }
@@ -322,7 +385,7 @@ export class AppStore {
       this.state.currentDraw = [];
     }
     this.touch();
-    this.emit();
+    this.emit({ local: true, allowEmpty: true });
     return true;
   }
 
@@ -363,7 +426,7 @@ export class AppStore {
     if (this.state.currentDraw.length === 0) this.state.overlayOpen = false;
     deck.updatedAt = new Date().toISOString();
     this.touch();
-    this.emit();
+    this.emit({ local: true, allowEmpty: true });
     return before - deck.questions.length;
   }
 
@@ -376,7 +439,7 @@ export class AppStore {
     this.state.overlayOpen = false;
     deck.updatedAt = new Date().toISOString();
     this.touch();
-    this.emit();
+    this.emit({ local: true, allowEmpty: true });
     return removed;
   }
 
@@ -713,10 +776,16 @@ export class AppStore {
   }
 
   /**
-   * 套用遠端同步狀態（防止舊版本覆蓋較新版本）
+   * 套用遠端同步狀態（防止舊版本或意外空白狀態覆蓋較新題庫）
    */
   applyRemoteState(remoteState, { force = false } = {}) {
     if (!remoteState || typeof remoteState !== 'object') return false;
+    const localCount = countTotalQuestions(this.state);
+    const remoteCount = countTotalQuestions(remoteState);
+    if (localCount > 0 && remoteCount === 0 && !remoteState.explicitClear) {
+      return false;
+    }
+
     const incomingRev = Number(remoteState.revision) || 0;
     const localRev = Number(this.state.revision) || 0;
 

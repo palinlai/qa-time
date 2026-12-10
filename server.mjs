@@ -119,24 +119,68 @@ async function atomicWriteJson(filePath, data) {
   }
 }
 
-function normalizeRoomState(roomCode, incoming, existing) {
+function countStateQuestions(state) {
+  if (!state || !Array.isArray(state.decks)) return 0;
+  return state.decks.reduce(
+    (sum, d) => sum + (Array.isArray(d?.questions) ? d.questions.length : 0),
+    0
+  );
+}
+
+function normalizeRoomState(roomCode, incoming, existing, options = {}) {
+  const { clientId = '', allowEmptyOverwrite = false } = options;
   const prevRev = existing && typeof existing.revision === 'number' ? existing.revision : 0;
   const incomingRev = incoming && typeof incoming.revision === 'number' ? incoming.revision : 0;
   const nextRev = Math.max(prevRev, incomingRev) + 1;
+
+  const existingCount = countStateQuestions(existing);
+  const incomingCount = countStateQuestions(incoming);
+  const blockEmptyOverwrite = existingCount > 0 && incomingCount === 0 && !allowEmptyOverwrite;
+
+  const incomingSettings =
+    incoming?.settings && typeof incoming.settings === 'object' ? incoming.settings : null;
+  const existingSettings =
+    existing?.settings && typeof existing.settings === 'object' ? existing.settings : {};
 
   return {
     roomCode,
     revision: nextRev,
     updatedAt: new Date().toISOString(),
-    clientId: typeof incoming?.clientId === 'string' ? incoming.clientId : '',
-    activeDeckId: typeof incoming?.activeDeckId === 'string' ? incoming.activeDeckId : (existing?.activeDeckId || ''),
-    decks: Array.isArray(incoming?.decks) ? incoming.decks : (existing?.decks || []),
-    history: Array.isArray(incoming?.history) ? incoming.history : (existing?.history || []),
-    currentDraw: Array.isArray(incoming?.currentDraw) ? incoming.currentDraw : (existing?.currentDraw || []),
-    overlayOpen: typeof incoming?.overlayOpen === 'boolean' ? incoming.overlayOpen : Boolean(existing?.overlayOpen),
-    settings: incoming?.settings && typeof incoming.settings === 'object'
-      ? incoming.settings
-      : (existing?.settings || {}),
+    clientId:
+      typeof clientId === 'string' && clientId
+        ? clientId
+        : typeof incoming?.clientId === 'string'
+          ? incoming.clientId
+          : '',
+    explicitClear: Boolean(allowEmptyOverwrite && incomingCount === 0),
+    activeDeckId: blockEmptyOverwrite
+      ? existing?.activeDeckId || ''
+      : typeof incoming?.activeDeckId === 'string'
+        ? incoming.activeDeckId
+        : existing?.activeDeckId || '',
+    decks: blockEmptyOverwrite
+      ? existing?.decks || []
+      : Array.isArray(incoming?.decks)
+        ? incoming.decks
+        : existing?.decks || [],
+    history: blockEmptyOverwrite
+      ? existing?.history || []
+      : Array.isArray(incoming?.history)
+        ? incoming.history
+        : existing?.history || [],
+    currentDraw: blockEmptyOverwrite
+      ? existing?.currentDraw || []
+      : Array.isArray(incoming?.currentDraw)
+        ? incoming.currentDraw
+        : existing?.currentDraw || [],
+    overlayOpen: blockEmptyOverwrite
+      ? Boolean(existing?.overlayOpen)
+      : typeof incoming?.overlayOpen === 'boolean'
+        ? incoming.overlayOpen
+        : Boolean(existing?.overlayOpen),
+    settings: blockEmptyOverwrite
+      ? existingSettings
+      : incomingSettings || existingSettings,
   };
 }
 
@@ -326,9 +370,17 @@ export function createServer(options = {}) {
         const state = await enqueueRoomWrite(code, async () => {
           const existing = await readRoom(code);
           const initialPayload = body.state && typeof body.state === 'object' ? body.state : body;
-          const nextState = existing || normalizeRoomState(code, initialPayload, null);
-          const info = getRoomFilePath(code);
-          await atomicWriteJson(info.target, nextState);
+          const reqClientId = typeof body.clientId === 'string' ? body.clientId : '';
+          let nextState = existing;
+          if (!existing) {
+            nextState = normalizeRoomState(code, initialPayload, null, { clientId: reqClientId });
+            const info = getRoomFilePath(code);
+            await atomicWriteJson(info.target, nextState);
+          } else if (countStateQuestions(existing) === 0 && countStateQuestions(initialPayload) > 0) {
+            nextState = normalizeRoomState(code, initialPayload, existing, { clientId: reqClientId });
+            const info = getRoomFilePath(code);
+            await atomicWriteJson(info.target, nextState);
+          }
           return nextState;
         });
 
@@ -432,9 +484,14 @@ export function createServer(options = {}) {
           await ensureDataDir();
           const body = await readJsonBody(req);
           const incoming = body.state && typeof body.state === 'object' ? body.state : body;
+          const reqClientId = typeof body.clientId === 'string' ? body.clientId : '';
+          const allowEmptyOverwrite = Boolean(body.allowEmptyOverwrite);
           const nextState = await enqueueRoomWrite(code, async () => {
             const existing = await readRoom(code);
-            const merged = normalizeRoomState(code, incoming, existing);
+            const merged = normalizeRoomState(code, incoming, existing, {
+              clientId: reqClientId,
+              allowEmptyOverwrite,
+            });
             await atomicWriteJson(info.target, merged);
             return merged;
           });

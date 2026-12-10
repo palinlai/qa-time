@@ -1,4 +1,5 @@
-const CACHE_NAME = 'quickdraw-studio-v14';
+const CACHE_NAME = 'quickdraw-studio-v15';
+const NETWORK_TIMEOUT_MS = 2500;
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -31,20 +32,52 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+async function matchFallbackCache(request) {
+  const exact = await caches.match(request);
+  if (exact) return exact;
+  if (request.mode === 'navigate') {
+    return caches.match('/index.html');
+  }
+  return undefined;
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
     return;
   }
-  event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res.ok && url.origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request))
-  );
+
+  event.respondWith((async () => {
+    const cached = await matchFallbackCache(event.request);
+
+    const networkPromise = fetch(event.request).then((res) => {
+      if (res.ok && url.origin === self.location.origin) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+      }
+      if (res.status >= 500) {
+        throw new Error(`Upstream ${res.status}`);
+      }
+      return res;
+    });
+
+    if (!cached) {
+      return networkPromise;
+    }
+
+    // 讓網路背景更新同時喚醒休眠中的伺服器；若超過 2.5 秒或遇 5xx，立即由快取開啟頁面
+    let timeoutId;
+    const timeoutPromise = new Promise((resolve) => {
+      timeoutId = setTimeout(() => resolve(cached), NETWORK_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([
+        networkPromise.catch(() => cached),
+        timeoutPromise,
+      ]);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  })());
 });
