@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quickdraw-studio-v15';
+const CACHE_NAME = 'quickdraw-studio-v17';
 const NETWORK_TIMEOUT_MS = 2500;
 const APP_SHELL = [
   '/',

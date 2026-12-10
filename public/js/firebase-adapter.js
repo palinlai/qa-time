@@ -4,14 +4,19 @@
  * 並以 drawRooms/{roomCode} 文件進行多載具即時同步
  */
 
+import { countTotalQuestions } from './store.js';
+
 const FIREBASE_VERSION = '11.6.0';
 const FIREBASE_APP_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app.js`;
 const FIREBASE_FIRESTORE_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-firestore.js`;
 
 /**
- * 解析使用者貼上的 Firebase 設定（支援純 JSON 或 JS const firebaseConfig = { ... } 片段）
+ * 解析使用者貼上的 Firebase 設定（支援物件、純 JSON 或 JS const firebaseConfig = { ... } 片段）
  */
 export function parseFirebaseConfig(rawInput) {
+  if (rawInput && typeof rawInput === 'object' && rawInput.projectId && rawInput.apiKey) {
+    return rawInput;
+  }
   const text = String(rawInput || '').trim();
   if (!text) return null;
 
@@ -61,6 +66,8 @@ export class FirebaseSyncAdapter {
     this.firestoreMod = null;
     this.docRef = null;
     this.lastPushedRevision = 0;
+    this.lastRemoteRevision = 0;
+    this.lastRemoteQuestionCount = 0;
   }
 
   async connect(initialLocalState) {
@@ -76,16 +83,59 @@ export class FirebaseSyncAdapter {
     const app = existingApp || appMod.initializeApp(this.config, appName);
 
     this.firestoreMod = fsMod;
-    this.db = fsMod.getFirestore(app);
+    try {
+      this.db = typeof fsMod.initializeFirestore === 'function'
+        ? fsMod.initializeFirestore(app, { experimentalForceLongPolling: true })
+        : fsMod.getFirestore(app);
+    } catch {
+      this.db = fsMod.getFirestore(app);
+    }
     this.docRef = fsMod.doc(this.db, 'drawRooms', this.roomCode);
 
-    // 先讀取一次遠端文件，若不存在則初始化上傳本機題庫
-    const snap = await fsMod.getDoc(this.docRef);
-    if (!snap.exists()) {
-      await this.pushState(initialLocalState, { allowEqualRevision: true });
-    } else {
-      const data = snap.data();
-      this.handleDocData(data);
+    // 先讀取一次遠端文件：若遠端為空而本機有題庫則上傳；若遠端有題庫則同步至本機
+    try {
+      const snap = await fsMod.getDoc(this.docRef);
+      if (!snap.exists()) {
+        await this.pushState(initialLocalState);
+      } else {
+        const data = snap.data();
+        this.lastRemoteRevision = Math.max(this.lastRemoteRevision, Number(data?.revision) || 0);
+        let parsed = null;
+        if (typeof data?.payload === 'string') {
+          try {
+            parsed = JSON.parse(data.payload);
+            parsed.revision = Number(data.revision) || parsed.revision || 1;
+            parsed.updatedAt = data.updatedAt || parsed.updatedAt;
+          } catch {
+            parsed = null;
+          }
+        }
+        const remoteCount = countTotalQuestions(parsed);
+        const localCount = countTotalQuestions(initialLocalState);
+        this.lastRemoteQuestionCount = remoteCount;
+
+        if (remoteCount === 0 && localCount > 0) {
+          await this.pushState(initialLocalState);
+        } else if (parsed && (remoteCount > 0 || localCount === 0)) {
+          this.onRemoteState?.(parsed, { force: true });
+        }
+      }
+    } catch (err) {
+      const rawMsg = err?.message || '';
+      let friendlyMessage = `Firebase 連線失敗：${rawMsg || '請檢查設定或網路'}`;
+      if (err?.code === 'unavailable' || /offline/i.test(rawMsg)) {
+        friendlyMessage =
+          '無法連上 Firestore：請確認已在 Firebase Console 建立 (default) 資料庫、發佈規則，且網路未封鎖 Google Firestore。';
+      } else if (err?.code === 'permission-denied') {
+        friendlyMessage =
+          'Firestore 權限被拒：請確認已在 Firebase Console「規則 (Rules)」貼上並發佈 firestore.rules。';
+      }
+      this.onStatusChange?.({
+        mode: 'firebase',
+        status: 'error',
+        message: friendlyMessage,
+      });
+      throw new Error(friendlyMessage);
     }
 
     this.unsubscribe = fsMod.onSnapshot(
@@ -113,6 +163,7 @@ export class FirebaseSyncAdapter {
 
   handleDocData(data) {
     if (!data || typeof data.payload !== 'string') return;
+    this.lastRemoteRevision = Math.max(this.lastRemoteRevision, Number(data.revision) || 0);
     if (data.clientId === this.clientId && data.revision === this.lastPushedRevision) {
       return;
     }
@@ -120,15 +171,21 @@ export class FirebaseSyncAdapter {
       const parsed = JSON.parse(data.payload);
       parsed.revision = Number(data.revision) || parsed.revision || 1;
       parsed.updatedAt = data.updatedAt || parsed.updatedAt;
-      this.onRemoteState?.(parsed);
+      this.lastRemoteQuestionCount = countTotalQuestions(parsed);
+      this.onRemoteState?.(parsed, { force: false });
     } catch {
       // Ignore malformed payload
     }
   }
 
-  async pushState(state) {
+  async pushState(state, { allowEmptyOverwrite = false } = {}) {
     if (!this.docRef || !this.firestoreMod) return;
-    const rev = Math.max(1, Number(state.revision) || 1);
+    const incomingCount = countTotalQuestions(state);
+    if (this.lastRemoteQuestionCount > 0 && incomingCount === 0 && !allowEmptyOverwrite) {
+      return;
+    }
+
+    const rev = Math.max(1, Number(state.revision) || 1, this.lastRemoteRevision + 1);
     const payload = JSON.stringify({
       activeDeckId: state.activeDeckId,
       decks: state.decks,
@@ -138,6 +195,7 @@ export class FirebaseSyncAdapter {
       settings: state.settings,
       revision: rev,
       updatedAt: state.updatedAt || new Date().toISOString(),
+      explicitClear: Boolean(allowEmptyOverwrite && incomingCount === 0),
     });
 
     if (payload.length > 890000) {
@@ -145,6 +203,8 @@ export class FirebaseSyncAdapter {
     }
 
     this.lastPushedRevision = rev;
+    this.lastRemoteRevision = rev;
+    this.lastRemoteQuestionCount = incomingCount;
     await this.firestoreMod.setDoc(this.docRef, {
       roomCode: this.roomCode,
       revision: rev,

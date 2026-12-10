@@ -135,10 +135,7 @@ export class SyncManager {
   }
 
   async initFromUrlOrSaved() {
-    // 非阻塞取得區網資訊，避免冷啟動時卡住同步初始化
-    this.fetchServerInfo().catch(() => {});
-
-    // 檢查網址參數（可選 ?room= 與 #fb=BASE64_CONFIG），若無則直接連結共用工作區
+    // 檢查網址參數（可選 ?room= 與 #fb=BASE64_CONFIG），若無則優先讀取伺服器預設 Firebase 或直連共用工作區
     let urlRoom = '';
     let urlFbConfig = null;
     if (typeof window !== 'undefined') {
@@ -160,23 +157,37 @@ export class SyncManager {
     }
 
     if (urlFbConfig) {
+      this.fetchServerInfo().catch(() => null);
       await this.connectFirebase(urlFbConfig, urlRoom || DEFAULT_ROOM_CODE).catch(() => {});
       return;
     }
 
     if (this.syncDisabled && !urlRoom) {
+      this.fetchServerInfo().catch(() => null);
       this.mode = 'local';
       this.status = 'local';
       this.emitStatus({ message: '僅本機儲存' });
       return;
     }
 
+    const targetRoom = urlRoom || DEFAULT_ROOM_CODE;
+
     if (this.mode === 'firebase' && this.firebaseConfig) {
-      await this.connectFirebase(this.firebaseConfig, this.roomCode || DEFAULT_ROOM_CODE).catch(() => {});
+      this.fetchServerInfo().catch(() => null);
+      await this.connectFirebase(this.firebaseConfig, this.roomCode || targetRoom).catch(() => {});
       return;
     }
 
-    const targetRoom = urlRoom || DEFAULT_ROOM_CODE;
+    const serverInfo = await this.fetchServerInfo().catch(() => null);
+    if (serverInfo?.firebaseConfig) {
+      try {
+        await this.connectFirebase(serverInfo.firebaseConfig, targetRoom);
+        return;
+      } catch {
+        // 若網路或 Firebase 暫時無法連線，降回伺服器自動重試與本機模式
+      }
+    }
+
     try {
       await this.connectAutoServerSync(targetRoom);
     } catch (err) {
@@ -202,15 +213,21 @@ export class SyncManager {
 
   async fetchServerInfo() {
     try {
-      const res = await fetch('/api/server-info');
-      if (!res.ok) return;
+      const res = await fetchWithTimeout('/api/server-info', {}, 4000);
+      if (!res.ok) return null;
       const data = await res.json();
       if (Array.isArray(data.lanUrls)) {
         this.lanUrls = data.lanUrls;
         this.emitStatus();
       }
+      const firebaseConfig = data.firebaseConfig ? parseFirebaseConfig(data.firebaseConfig) : null;
+      return {
+        lanUrls: Array.isArray(data.lanUrls) ? data.lanUrls : [],
+        firebaseConfig,
+      };
     } catch {
       // Static-only hosting (e.g. Firebase Hosting) won't have /api/server-info
+      return null;
     }
   }
 
@@ -256,7 +273,10 @@ export class SyncManager {
         this.status = 'connected';
         this.emitStatus({ message: `雲端即時同步中 · ${this.onlineCount} 台在線` });
       } else if (this.mode === 'firebase' && this.firebaseAdapter) {
-        await this.firebaseAdapter.pushState(state);
+        await this.firebaseAdapter.pushState(state, {
+          allowEmptyOverwrite: Boolean(this.store.lastMutationAllowEmpty),
+        });
+        this.store.lastMutationAllowEmpty = false;
         this.status = 'connected';
         this.emitStatus({ message: `Firebase 即時同步中 (${this.roomCode})` });
       }
@@ -479,8 +499,8 @@ export class SyncManager {
       config,
       roomCode: code,
       clientId: this.clientId,
-      onRemoteState: (remoteState) => {
-        this.store.applyRemoteState(remoteState);
+      onRemoteState: (remoteState, opts) => {
+        this.store.applyRemoteState(remoteState, opts);
       },
       onStatusChange: (info) => {
         this.status = info.status;

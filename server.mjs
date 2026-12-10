@@ -184,9 +184,66 @@ function normalizeRoomState(roomCode, incoming, existing, options = {}) {
   };
 }
 
+const PUBLIC_FIREBASE_KEYS = [
+  'apiKey',
+  'authDomain',
+  'projectId',
+  'storageBucket',
+  'messagingSenderId',
+  'appId',
+  'measurementId',
+];
+
+function pickPublicFirebaseFields(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  if (!obj.apiKey || !obj.projectId) return null;
+  const clean = {};
+  for (const key of PUBLIC_FIREBASE_KEYS) {
+    if (typeof obj[key] === 'string' && obj[key].trim()) {
+      clean[key] = obj[key].trim();
+    }
+  }
+  return clean.apiKey && clean.projectId ? clean : null;
+}
+
+function parsePublicFirebaseConfig(rawInput) {
+  if (!rawInput) return null;
+  if (typeof rawInput === 'object') {
+    return pickPublicFirebaseFields(rawInput);
+  }
+  const text = String(rawInput).trim();
+  if (!text) return null;
+
+  try {
+    return pickPublicFirebaseFields(JSON.parse(text));
+  } catch {
+    // Fallback to JS snippet extraction (const firebaseConfig = { ... };)
+  }
+
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+
+  let objText = text.slice(start, end + 1);
+  objText = objText.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+  objText = objText
+    .replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)\s*:/g, '$1"$2":')
+    .replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, '"$1"')
+    .replace(/,\s*([}\]])/g, '$1');
+
+  try {
+    return pickPublicFirebaseFields(JSON.parse(objText));
+  } catch {
+    return null;
+  }
+}
+
 export function createServer(options = {}) {
   const publicDir = path.resolve(options.publicDir || path.join(__dirname, 'public'));
   const dataDir = path.resolve(options.dataDir || process.env.DATA_DIR || path.join(__dirname, 'data', 'rooms'));
+  const publicFirebaseConfig = parsePublicFirebaseConfig(
+    options.firebaseConfig ?? process.env.FIREBASE_CONFIG
+  );
   const startTime = Date.now();
   const roomStreams = new Map(); // Map<string, Set<{ res, heartbeat }>>
   const writeQueues = new Map(); // Map<string, Promise>
@@ -246,7 +303,7 @@ export function createServer(options = {}) {
     return roomStreams.get(roomCode)?.size || 0;
   }
 
-  async function serveStatic(reqPath, res) {
+  async function serveStatic(reqPath, res, method = 'GET') {
     let decoded;
     try {
       decoded = decodeURIComponent(reqPath);
@@ -298,7 +355,7 @@ export function createServer(options = {}) {
         'Content-Type': contentType,
         'Cache-Control': cacheControl,
       });
-      res.end(content);
+      res.end(method === 'HEAD' ? undefined : content);
     } catch {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
@@ -324,7 +381,15 @@ export function createServer(options = {}) {
         }
       }
 
-      if (pathname === '/api/health' && method === 'GET') {
+      if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+        if (method === 'HEAD') {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
         sendJson(res, 200, {
           ok: true,
           uptime: Math.floor((Date.now() - startTime) / 1000),
@@ -342,6 +407,7 @@ export function createServer(options = {}) {
           hostname: os.hostname(),
           lanIps,
           lanUrls: lanIps.map((ip) => `http://${ip}:${port}`),
+          firebaseConfig: publicFirebaseConfig || null,
         });
         return;
       }
@@ -522,7 +588,7 @@ export function createServer(options = {}) {
         return;
       }
 
-      await serveStatic(pathname, res);
+      await serveStatic(pathname, res, method);
     } catch (err) {
       const status = err && err.statusCode ? err.statusCode : 500;
       if (!res.headersSent) {
